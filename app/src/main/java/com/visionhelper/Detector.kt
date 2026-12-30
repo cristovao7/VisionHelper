@@ -3,6 +3,9 @@ package com.visionhelper
 import android.content.Context
 import android.graphics.Bitmap
 import org.tensorflow.lite.Interpreter
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -16,9 +19,14 @@ class Detector(ctx: Context) {
     private val confidenceThreshold = 0.45f
 
     init {
-        val model = ctx.assets.open("head_yolov8n.tflite").use { it.readBytes() }
+        val modelFile = File(ctx.cacheDir, "head_yolov8n.tflite")
+        ctx.assets.open("head_yolov8n.tflite").use { input ->
+            FileOutputStream(modelFile).use { output ->
+                input.copyTo(output)
+            }
+        }
         val opts = Interpreter.Options().apply { setNumThreads(4) }
-        interpreter = Interpreter(model, opts)
+        interpreter = Interpreter(modelFile, opts)
     }
 
     fun detect(bmp: Bitmap): List<HeadBox> {
