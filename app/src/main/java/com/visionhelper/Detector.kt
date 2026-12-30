@@ -65,6 +65,7 @@ class Detector(ctx: Context) {
         // DIAGNOSTIC : crash intentionnel pour révéler la forme réelle du tenseur
         val shape = interpreter.getOutputTensor(0).shape()
         throw RuntimeException("OUT_SHAPE=" + shape.joinToString(","))
+    }
 
     private fun nms(boxes: List<HeadBox>, iouThresh: Float): List<HeadBox> {
         val sorted = boxes.sortedByDescending { it.conf }

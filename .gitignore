@@ -5,3 +5,4 @@ gradle/
 local.properties
 *.iml
 .idea/
+dist_simple/
