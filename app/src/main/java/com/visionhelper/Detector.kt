@@ -2,6 +2,7 @@ package com.visionhelper
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import android.widget.Toast
 import org.tensorflow.lite.Interpreter
 import java.io.File
@@ -18,7 +19,7 @@ class Detector(ctx: Context) {
     private val numAnchors = 2100
     private val numChannels = 13
     private val headClassIndex = 4
-    private val confidenceThreshold = 0.01f
+    private val confidenceThreshold = 0.05f
     // true si sortie est [1, anchors, channels], false si [1, channels, anchors]
     private val outputIsAnchorsFirst: Boolean
 
@@ -32,10 +33,12 @@ class Detector(ctx: Context) {
             }
             val opts = Interpreter.Options().apply { setNumThreads(4) }
             interpreter = Interpreter(modelFile, opts)
-            val shape = interpreter.getOutputTensor(0).shape()
+            val inShape = interpreter.getInputTensor(0).shape()
+            val outShape = interpreter.getOutputTensor(0).shape()
+            Log.d("VisionHelper", "IN=${inShape.joinToString(",")} OUT=${outShape.joinToString(",")}")
             // shape: [1, 13, 2100] ou [1, 2100, 13]
-            outputIsAnchorsFirst = (shape[1] == numAnchors && shape[2] == numChannels)
-            Toast.makeText(ctx, "Modèle OK. Sortie: [${shape[0]},${shape[1]},${shape[2]}] anchorsFirst=$outputIsAnchorsFirst", Toast.LENGTH_LONG).show()
+            outputIsAnchorsFirst = (outShape[1] == numAnchors && outShape[2] == numChannels)
+            Toast.makeText(ctx, "Modèle OK. Sortie: [${outShape[0]},${outShape[1]},${outShape[2]}] anchorsFirst=$outputIsAnchorsFirst", Toast.LENGTH_LONG).show()
         } catch (e: Throwable) {
             Toast.makeText(ctx, "Erreur chargement modèle: ${e.message}", Toast.LENGTH_LONG).show()
             throw e
@@ -66,6 +69,15 @@ class Detector(ctx: Context) {
             Array(1) { Array(numChannels) { FloatArray(numAnchors) } }
         }
         interpreter.run(input, output)
+
+        // Log des 9 premiers scores
+        val first = output[0]
+        val scores9 = if (outputIsAnchorsFirst) {
+            (0 until 9 minOf numAnchors).map { first[it][headClassIndex] }
+        } else {
+            (0 until 9 minOf numAnchors).map { first[headClassIndex][it] }
+        }
+        Log.d("VisionHelper", "scores[0..8]=${scores9.joinToString(",") { "%.3f".format(it) }}")
 
         val results = mutableListOf<HeadBox>()
         val ow = bmp.width.toFloat()
@@ -99,8 +111,7 @@ class Detector(ctx: Context) {
             results.add(HeadBox(cx - w / 2, cy - h / 2, w, h, conf))
         }
 
-        // Toujours afficher le diagnostic
-        val first = output[0]
+        // Diagnostic toujours affiché
         val v0 = first[0][0]
         val v1 = first[1][0]
         val v2 = first[2][0]
