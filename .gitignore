@@ -1,8 +1,7 @@
-dist/
+dist*/
 build/
 .gradlew
 gradle/
 local.properties
 *.iml
 .idea/
-dist_simple/
