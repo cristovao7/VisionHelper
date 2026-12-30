@@ -167,7 +167,15 @@ class ScreenCaptureService : Service() {
         val callback = object : MediaProjection.Callback() {
             override fun onStop() {
                 Log.d(TAG, "Capture arretee par le systeme")
-                if (!stopping) {
+                if (stopping) return
+                // Libere la surface sur le thread worker pour ne pas fermer
+                // l'ImageReader pendant une inference en cours.
+                val wh = workerHandler
+                val posted = wh?.post {
+                    releaseDisplay()
+                    mainHandler.post { stopSelf() }
+                } ?: false
+                if (!posted) {
                     releaseDisplay()
                     stopSelf()
                 }
@@ -258,6 +266,7 @@ class ScreenCaptureService : Service() {
      * Recreer l'ImageReader et redimensionne le VirtualDisplay quand l'ecran
      * bascule portrait <-> paysage (par exemple passage du tableau de bord au jeu).
      */
+    @Synchronized
     private fun resizeDisplayIfNeeded() {
         if (stopping || projection == null) return
         val vd = virtualDisplay ?: return
@@ -329,18 +338,22 @@ class ScreenCaptureService : Service() {
     /** Callback ImageReader : s'execute sur le thread worker, une image a la fois. */
     private fun onImageAvailable(reader: ImageReader, det: Detector) {
         if (stopping) {
-            reader.acquireLatestImage()?.close()
+            dropLatestImage(reader)
             return
         }
         val now = SystemClock.elapsedRealtime()
         val interval = if (batterySaver) FRAME_INTERVAL_BATTERY_MS else FRAME_INTERVAL_NORMAL_MS
         if (now - lastFrameAt < interval) {
-            reader.acquireLatestImage()?.close()
+            dropLatestImage(reader)
             return
         }
         lastFrameAt = now
 
-        val img = reader.acquireLatestImage() ?: return
+        val img = try {
+            reader.acquireLatestImage()
+        } catch (t: Throwable) {
+            null
+        } ?: return
         val t0 = System.nanoTime()
         val result = try {
             det.detect(img, threshold)
@@ -423,6 +436,14 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private fun dropLatestImage(reader: ImageReader) {
+        try {
+            reader.acquireLatestImage()?.close()
+        } catch (_: Throwable) {
+        }
+    }
+
+    @Synchronized
     private fun releaseDisplay() {
         try { imageReader?.setOnImageAvailableListener(null, null) } catch (_: Throwable) {}
         try { virtualDisplay?.release() } catch (_: Throwable) {}
@@ -431,6 +452,7 @@ class ScreenCaptureService : Service() {
         imageReader = null
     }
 
+    @Synchronized
     private fun releaseCapture() {
         releaseDisplay()
         val p = projection
