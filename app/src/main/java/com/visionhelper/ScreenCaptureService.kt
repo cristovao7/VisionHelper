@@ -108,7 +108,7 @@ class ScreenCaptureService : Service() {
 
                 val heads = detector?.detect(bmp) ?: emptyList()
                 frameCount++
-                if (heads.isNotEmpty() && frameCount % 50L == 0) {
+                if (heads.isNotEmpty() && frameCount % 50L == 0L) {
                     handler.post {
                         Toast.makeText(this@ScreenCaptureService, "${heads.size} tête(s) détectée(s)", Toast.LENGTH_SHORT).show()
                     }
