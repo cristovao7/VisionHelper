@@ -73,11 +73,12 @@ class Detector(ctx: Context) {
         // Log des 9 premiers scores
         val first = output[0]
         val scores9 = if (outputIsAnchorsFirst) {
-            (0 until 9 minOf numAnchors).map { first[it][headClassIndex] }
+            (0 until (9 minOf numAnchors)).map { first[it][headClassIndex] }
         } else {
-            (0 until 9 minOf numAnchors).map { first[headClassIndex][it] }
+            (0 until (9 minOf numAnchors)).map { first[headClassIndex][it] }
         }
         Log.d("VisionHelper", "scores[0..8]=${scores9.joinToString(",") { "%.3f".format(it) }}")
+        ctx.mainToast("Scores: ${scores9.joinToString(",") { "%.2f".format(it) }}")
 
         val results = mutableListOf<HeadBox>()
         val ow = bmp.width.toFloat()
