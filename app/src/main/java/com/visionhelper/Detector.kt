@@ -12,6 +12,7 @@ import java.nio.ByteOrder
 
 class Detector(ctx: Context) {
 
+    private val ctx = ctx
     private val interpreter: Interpreter
     private val inputSize = 320
     private val numAnchors = 2100
