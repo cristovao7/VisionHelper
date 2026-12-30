@@ -11,11 +11,24 @@ import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
 
-    private val REQ_PROJ = 1001
+    private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val svc = Intent(this, ScreenCaptureService::class.java).apply {
+                putExtra("resultCode", result.resultCode)
+                putExtra("data", result.data)
+            }
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc) else startService(svc)
+
+            val ov = Intent(this, OverlayService::class.java)
+            startService(ov)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,9 +70,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                     as MediaProjectionManager
-                startActivityForResult(
-                    mpm.createScreenCaptureIntent(), REQ_PROJ
-                )
+                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
             }
         }
         layout.addView(btnStart)
@@ -68,21 +79,6 @@ class MainActivity : AppCompatActivity() {
 
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1002)
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_PROJ && resultCode == Activity.RESULT_OK && data != null) {
-            val svc = Intent(this, ScreenCaptureService::class.java).apply {
-                putExtra("resultCode", resultCode)
-                putExtra("data", data)
-            }
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc) else startService(svc)
-
-            val ov = Intent(this, OverlayService::class.java)
-            startService(ov)
         }
     }
 }
