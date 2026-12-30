@@ -19,6 +19,8 @@ class Detector(ctx: Context) {
     private val numChannels = 13
     private val headClassIndex = 4
     private val confidenceThreshold = 0.45f
+    // true si sortie est [1, anchors, channels], false si [1, channels, anchors]
+    private val outputIsAnchorsFirst: Boolean
 
     init {
         try {
@@ -31,7 +33,9 @@ class Detector(ctx: Context) {
             val opts = Interpreter.Options().apply { setNumThreads(4) }
             interpreter = Interpreter(modelFile, opts)
             val shape = interpreter.getOutputTensor(0).shape()
-            Toast.makeText(ctx, "Modèle OK. Sortie: [${shape[0]},${shape[1]},${shape[2]}]", Toast.LENGTH_LONG).show()
+            // shape: [1, 13, 2100] ou [1, 2100, 13]
+            outputIsAnchorsFirst = (shape[1] == numAnchors && shape[2] == numChannels)
+            Toast.makeText(ctx, "Modèle OK. Sortie: [${shape[0]},${shape[1]},${shape[2]}] anchorsFirst=$outputIsAnchorsFirst", Toast.LENGTH_LONG).show()
         } catch (e: Throwable) {
             Toast.makeText(ctx, "Erreur chargement modèle: ${e.message}", Toast.LENGTH_LONG).show()
             throw e
@@ -53,7 +57,14 @@ class Detector(ctx: Context) {
         }
         input.rewind()
 
-        val output = Array(1) { Array(numChannels) { FloatArray(numAnchors) } }
+        // Allouer selon le format détecté
+        val output = if (outputIsAnchorsFirst) {
+            // [1, anchors, channels]
+            Array(1) { Array(numAnchors) { FloatArray(numChannels) } }
+        } else {
+            // [1, channels, anchors]
+            Array(1) { Array(numChannels) { FloatArray(numAnchors) } }
+        }
         interpreter.run(input, output)
 
         val results = mutableListOf<HeadBox>()
@@ -62,14 +73,28 @@ class Detector(ctx: Context) {
         var aboveThreshold = 0
 
         for (i in 0 until numAnchors) {
-            val conf = output[0][headClassIndex][i]
+            val conf: Float
+            val cx: Float
+            val cy: Float
+            val w: Float
+            val h: Float
+            if (outputIsAnchorsFirst) {
+                // output[0][i] = [cx, cy, w, h, conf_head, ...]
+                conf = output[0][i][headClassIndex]
+                cx = output[0][i][0] * ow
+                cy = output[0][i][1] * oh
+                w = output[0][i][2] * ow
+                h = output[0][i][3] * oh
+            } else {
+                // output[0][c][i]
+                conf = output[0][headClassIndex][i]
+                cx = output[0][0][i] * ow
+                cy = output[0][1][i] * oh
+                w = output[0][2][i] * ow
+                h = output[0][3][i] * oh
+            }
             if (conf < confidenceThreshold) continue
             aboveThreshold++
-
-            val cx = output[0][0][i] * ow
-            val cy = output[0][1][i] * oh
-            val w = output[0][2][i] * ow
-            val h = output[0][3][i] * oh
 
             results.add(HeadBox(cx - w / 2, cy - h / 2, w, h, conf))
         }
