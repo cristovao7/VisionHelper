@@ -29,7 +29,8 @@ class Detector(ctx: Context) {
             }
             val opts = Interpreter.Options().apply { setNumThreads(4) }
             interpreter = Interpreter(modelFile, opts)
-            Toast.makeText(ctx, "Modèle TFLite chargé OK", Toast.LENGTH_LONG).show()
+            val shape = interpreter.getOutputTensor(0).shape()
+            Toast.makeText(ctx, "Modèle OK. Sortie: [${shape[0]},${shape[1]},${shape[2]}]", Toast.LENGTH_LONG).show()
         } catch (e: Throwable) {
             Toast.makeText(ctx, "Erreur chargement modèle: ${e.message}", Toast.LENGTH_LONG).show()
             throw e
@@ -57,10 +58,12 @@ class Detector(ctx: Context) {
         val results = mutableListOf<HeadBox>()
         val ow = bmp.width.toFloat()
         val oh = bmp.height.toFloat()
+        var aboveThreshold = 0
 
         for (i in 0 until numAnchors) {
             val conf = output[0][headClassIndex][i]
             if (conf < confidenceThreshold) continue
+            aboveThreshold++
 
             val cx = output[0][0][i] * ow
             val cy = output[0][1][i] * oh
@@ -68,6 +71,10 @@ class Detector(ctx: Context) {
             val h = output[0][3][i] * oh
 
             results.add(HeadBox(cx - w / 2, cy - h / 2, w, h, conf))
+        }
+
+        if (aboveThreshold > 0) {
+            ctx.mainToast(">${confidenceThreshold} conf: $aboveThreshold ancres, ${results.size} après NMS")
         }
         return nms(results, 0.45f)
     }
@@ -96,4 +103,8 @@ class Detector(ctx: Context) {
         val ua = a.w * a.h + b.w * b.h - inter
         return if (ua <= 0f) 0f else inter / ua
     }
+}
+
+private fun Context.mainToast(msg: String) {
+    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 }
