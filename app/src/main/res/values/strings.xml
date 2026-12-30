@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">VisionHelper</string>
+    <string name="accessibility_desc">Assistant de visée pour marquer les têtes détectées</string>
+</resources>
