@@ -2,7 +2,6 @@ package com.visionhelper
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.util.Log
 import android.widget.Toast
 import org.tensorflow.lite.Interpreter
 import java.io.File
@@ -20,7 +19,6 @@ class Detector(ctx: Context) {
     private val numChannels = 13
     private val headClassIndex = 4
     private val confidenceThreshold = 0.05f
-    // true si sortie est [1, anchors, channels], false si [1, channels, anchors]
     private val outputIsAnchorsFirst: Boolean
 
     init {
@@ -33,10 +31,7 @@ class Detector(ctx: Context) {
             }
             val opts = Interpreter.Options().apply { setNumThreads(4) }
             interpreter = Interpreter(modelFile, opts)
-            val inShape = interpreter.getInputTensor(0).shape()
             val outShape = interpreter.getOutputTensor(0).shape()
-            Log.d("VisionHelper", "IN=${inShape.joinToString(",")} OUT=${outShape.joinToString(",")}")
-            // shape: [1, 13, 2100] ou [1, 2100, 13]
             outputIsAnchorsFirst = (outShape[1] == numAnchors && outShape[2] == numChannels)
             Toast.makeText(ctx, "Modèle OK. Sortie: [${outShape[0]},${outShape[1]},${outShape[2]}] anchorsFirst=$outputIsAnchorsFirst", Toast.LENGTH_LONG).show()
         } catch (e: Throwable) {
@@ -60,25 +55,12 @@ class Detector(ctx: Context) {
         }
         input.rewind()
 
-        // Allouer selon le format détecté
         val output = if (outputIsAnchorsFirst) {
-            // [1, anchors, channels]
             Array(1) { Array(numAnchors) { FloatArray(numChannels) } }
         } else {
-            // [1, channels, anchors]
             Array(1) { Array(numChannels) { FloatArray(numAnchors) } }
         }
         interpreter.run(input, output)
-
-        // Log des 9 premiers scores
-        val first = output[0]
-        val scores9 = if (outputIsAnchorsFirst) {
-            (0 until (9 minOf numAnchors)).map { first[it][headClassIndex] }
-        } else {
-            (0 until (9 minOf numAnchors)).map { first[headClassIndex][it] }
-        }
-        Log.d("VisionHelper", "scores[0..8]=${scores9.joinToString(",") { "%.3f".format(it) }}")
-        ctx.mainToast("Scores: ${scores9.joinToString(",") { "%.2f".format(it) }}")
 
         val results = mutableListOf<HeadBox>()
         val ow = bmp.width.toFloat()
@@ -92,14 +74,12 @@ class Detector(ctx: Context) {
             val w: Float
             val h: Float
             if (outputIsAnchorsFirst) {
-                // output[0][i] = [cx, cy, w, h, conf_head, ...]
                 conf = output[0][i][headClassIndex]
                 cx = output[0][i][0] * ow
                 cy = output[0][i][1] * oh
                 w = output[0][i][2] * ow
                 h = output[0][i][3] * oh
             } else {
-                // output[0][c][i]
                 conf = output[0][headClassIndex][i]
                 cx = output[0][0][i] * ow
                 cy = output[0][1][i] * oh
@@ -112,18 +92,11 @@ class Detector(ctx: Context) {
             results.add(HeadBox(cx - w / 2, cy - h / 2, w, h, conf))
         }
 
-        // Diagnostic toujours affiché
-        val v0 = first[0][0]
-        val v1 = first[1][0]
-        val v2 = first[2][0]
-        val v3 = first[3][0]
-        val v4 = first[4][0]
-        val maxConf = (0 until numAnchors).map { first[4][it] }.maxOrNull() ?: 0f
-
         if (aboveThreshold > 0) {
             ctx.mainToast(">${confidenceThreshold} conf: $aboveThreshold ancres, ${results.size} après NMS")
+        } else {
+            ctx.mainToast("Aucune détection (seuil=0.05)")
         }
-        ctx.mainToast("Diag ancre0: [${"%.3f".format(v0)},${"%.3f".format(v1)},${"%.3f".format(v2)},${"%.3f".format(v3)},${"%.3f".format(v4)}] maxConf=${"%.3f".format(maxConf)}")
         return nms(results, 0.45f)
     }
 
