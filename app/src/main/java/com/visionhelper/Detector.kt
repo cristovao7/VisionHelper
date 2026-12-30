@@ -101,6 +101,16 @@ class Detector(ctx: Context) {
 
         if (aboveThreshold > 0) {
             ctx.mainToast(">${confidenceThreshold} conf: $aboveThreshold ancres, ${results.size} après NMS")
+        } else {
+            // Diagnostic : afficher les valeurs de la première ancre
+            val first = output[0]
+            val v0 = first[0][0]
+            val v1 = first[1][0]
+            val v2 = first[2][0]
+            val v3 = first[3][0]
+            val v4 = first[4][0]
+            val maxConf = (0 until numAnchors).map { first[4][it] }.maxOrNull() ?: 0f
+            ctx.mainToast("Diag ancre0: [${"%.3f".format(v0)},${"%.3f".format(v1)},${"%.3f".format(v2)},${"%.3f".format(v3)},${"%.3f".format(v4)}] maxConf=${"%.3f".format(maxConf)}")
         }
         return nms(results, 0.45f)
     }
