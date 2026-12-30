@@ -1,4 +1,54 @@
 <resources>
     <string name="app_name">VisionHelper</string>
-    <string name="accessibility_desc">Assistant de visée pour marquer les têtes détectées</string>
+    <string name="subtitle">Analyse visuelle en temps réel · PUBG Mobile</string>
+    <string name="safety_note">Outil d\'analyse uniquement : aucune action automatique sur le jeu, aucune visée assistée.</string>
+
+    <string name="status_stopped">Capture arrêtée</string>
+    <string name="status_stopped_sub">L\'écran n\'est pas analysé</string>
+    <string name="status_running">Capture en cours</string>
+    <string name="status_running_sub">Écran analysé en temps réel</string>
+
+    <string name="btn_start">DÉMARRER</string>
+    <string name="btn_stop">ARRÊTER</string>
+
+    <string name="section_stats">STATISTIQUES</string>
+    <string name="section_settings">RÉGLAGES</string>
+    <string name="section_history">HISTORIQUE</string>
+
+    <string name="label_detections">DÉTECTIONS</string>
+    <string name="label_detections_sub">têtes et joueurs détectés</string>
+    <string name="label_confidence">CONFIANCE MAX</string>
+    <string name="label_confidence_sub">sur la dernière image</string>
+    <string name="label_fps">FPS D\'ANALYSE</string>
+    <string name="label_fps_sub">images analysées par seconde</string>
+    <string name="label_inference">INFÉRENCE</string>
+    <string name="label_inference_sub">temps par image</string>
+
+    <string name="value_none">—</string>
+    <string name="value_none_ms">— ms</string>
+    <string name="detections_zero">0 tête · 0 joueur</string>
+    <string name="engine_format">Moteur : %1$s · %2$d images analysées · overlay %3$s</string>
+    <string name="overlay_on">actif</string>
+    <string name="overlay_off">inactif</string>
+
+    <string name="label_threshold">Seuil de confiance</string>
+    <string name="label_battery">Mode économie de batterie</string>
+    <string name="label_battery_sub">Analyse ralentie (~6 images/s), moins de chauffe</string>
+    <string name="label_overlay">Overlay flottant</string>
+    <string name="label_overlay_sub">Boîtes de détection + statistiques en surimpression</string>
+    <string name="label_gpu">Accélérateur GPU (expérimental)</string>
+    <string name="label_gpu_sub">Repli automatique sur CPU · appliqué au prochain démarrage</string>
+
+    <string name="history_empty">Aucune donnée pour le moment.</string>
+    <string name="btn_clear_history">Effacer</string>
+
+    <string name="toast_capture_refused">Capture refusée ou annulée</string>
+    <string name="toast_overlay_permission">Autorisez la surimpression pour afficher l\'overlay, puis réessayez.</string>
+    <string name="toast_overlay_settings_unavailable">Impossible d\'ouvrir les réglages de surimpression. Autorisez « Afficher par-dessus les autres applications » dans les réglages Android.</string>
+
+    <string name="notif_channel_name">Analyse d\'écran</string>
+    <string name="notif_channel_desc">Notification de la capture en cours</string>
+    <string name="notif_title">VisionHelper — analyse en cours</string>
+    <string name="notif_text">Capture d\'écran active. Touchez pour revenir à l\'application.</string>
+    <string name="notif_action_stop">Arrêter</string>
 </resources>

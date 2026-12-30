@@ -4,13 +4,16 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -19,47 +22,124 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.util.Log
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import kotlin.math.min
-import kotlin.math.roundToInt
+import android.view.Display
+import androidx.core.app.ServiceCompat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+/**
+ * Service de premier plan : capture d'ecran (MediaProjection + ImageReader),
+ * inference TFLite sur thread worker, surimpression et publication des stats.
+ */
 class ScreenCaptureService : Service() {
 
     companion object {
         private const val TAG = "VisionHelper"
-        private const val FRAME_INTERVAL_MS = 50L
+        private const val CHANNEL_ID = "vision_helper_capture"
+        private const val NOTIF_ID = 1
+        private const val FRAME_INTERVAL_NORMAL_MS = 50L    // ~20 images/s max
+        private const val FRAME_INTERVAL_BATTERY_MS = 150L  // ~6-7 images/s
+        private const val STATS_PUBLISH_INTERVAL_MS = 200L
+        private const val HISTORY_INTERVAL_MS = 1000L
+
+        const val ACTION_STOP = "com.visionhelper.action.STOP"
+        const val ACTION_REFRESH_OVERLAY = "com.visionhelper.action.REFRESH_OVERLAY"
     }
 
     private var projection: MediaProjection? = null
-    private var vDisplay: VirtualDisplay? = null
-    private var imageReader: ImageReader? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private var projectionCallback: MediaProjection.Callback? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    @Volatile private var imageReader: ImageReader? = null
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
 
-    private var lastFrameTime = 0L
-    private var screenW = 0
-    private var screenH = 0
+    @Volatile private var detector: Detector? = null
+    private var overlay: OverlayController? = null
+    private lateinit var prefs: SharedPreferences
 
-    override fun onBind(intent: Intent?) = null
+    @Volatile private var stopping = false
+    @Volatile private var threshold = Prefs.DEFAULT_THRESHOLD
+    @Volatile private var batterySaver = false
+    @Volatile private var overlayEnabled = true
+
+    @Volatile private var screenW = 0
+    @Volatile private var screenH = 0
+    private var screenDpi = 0
+
+    // Cadence et statistiques (accedes uniquement depuis le thread worker).
+    private var lastFrameAt = 0L
+    private var lastProcessedAt = 0L
+    private var lastStatsPublishAt = 0L
+    private var lastHistoryAt = 0L
+    private var frameCount = 0L
+    private var fpsEma = 0f
+
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+        when (key) {
+            Prefs.KEY_THRESHOLD -> threshold = Prefs.threshold(sp)
+            Prefs.KEY_BATTERY -> batterySaver = sp.getBoolean(Prefs.KEY_BATTERY, false)
+            Prefs.KEY_OVERLAY -> {
+                overlayEnabled = sp.getBoolean(Prefs.KEY_OVERLAY, true)
+                applyOverlayPreference()
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        prefs = Prefs.get(this)
+        threshold = Prefs.threshold(prefs)
+        batterySaver = prefs.getBoolean(Prefs.KEY_BATTERY, false)
+        overlayEnabled = prefs.getBoolean(Prefs.KEY_OVERLAY, true)
+        prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+        overlay = OverlayController(this)
         workerThread = HandlerThread("VisionHelperWorker").also { it.start() }
         workerHandler = Handler(workerThread!!.looper)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(1, buildNotification())
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_REFRESH_OVERLAY -> {
+                if (projection == null) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                overlayEnabled = prefs.getBoolean(Prefs.KEY_OVERLAY, true)
+                applyOverlayPreference()
+                return START_STICKY
+            }
+        }
+
+        ServiceCompat.startForeground(
+            this,
+            NOTIF_ID,
+            buildNotification(),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            else 0
+        )
 
         val resultCode = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED)
             ?: Activity.RESULT_CANCELED
-        val data: Intent? = intent?.getParcelableExtra("data")
+        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            intent?.getParcelableExtra("data", Intent::class.java)
+        else
+            @Suppress("DEPRECATION") intent?.getParcelableExtra("data")
+
         if (resultCode != Activity.RESULT_OK || data == null) {
-            Log.w(TAG, "MediaProjection refusee (resultCode=$resultCode)")
+            Log.w(TAG, "Autorisation MediaProjection absente ou refusee")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -71,44 +151,77 @@ class ScreenCaptureService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+
+        releaseCapture()
+        stopping = false
         projection = mp
 
-        val dm = resources.displayMetrics
-        screenW = dm.widthPixels
-        screenH = dm.heightPixels
-        val dpi = dm.densityDpi
+        val (w, h, dpi) = currentScreenMetrics()
+        screenW = w
+        screenH = h
+        screenDpi = dpi
 
-        val reader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
+        val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         imageReader = reader
 
-        mp.registerCallback(object : MediaProjection.Callback() {
+        val callback = object : MediaProjection.Callback() {
             override fun onStop() {
-                Log.d(TAG, "Projection arretee par le systeme")
-                releaseDisplay()
-                stopSelf()
+                Log.d(TAG, "Capture arretee par le systeme")
+                if (!stopping) {
+                    releaseDisplay()
+                    stopSelf()
+                }
             }
-        }, mainHandler)
+        }
+        projectionCallback = callback
+        mp.registerCallback(callback, mainHandler)
 
-        vDisplay = mp.createVirtualDisplay(
+        virtualDisplay = mp.createVirtualDisplay(
             "VisionHelper",
-            screenW, screenH, dpi,
+            w, h, dpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface, null, workerHandler
         )
-        if (vDisplay == null) {
+        if (virtualDisplay == null) {
             Log.e(TAG, "createVirtualDisplay a echoue")
-            stopProjection()
+            releaseCapture()
             stopSelf()
             return START_NOT_STICKY
         }
 
-        // Chargement du modele et inference sur le thread worker (pas sur l'UI).
-        workerHandler?.post {
+        applyOverlayPreference()
+
+        // Chargement du modele et inference sur le thread worker (jamais sur l'UI).
+        val wh = workerHandler
+        wh?.post {
+            if (stopping) return@post
             try {
-                val det = Detector(applicationContext)
-                reader.setOnImageAvailableListener({ r -> onImageAvailable(r, det) }, workerHandler)
+                val useGpu = prefs.getBoolean(Prefs.KEY_GPU, false)
+                val det = Detector(applicationContext, useGpu)
+                if (stopping) {
+                    det.close()
+                    return@post
+                }
+                detector?.close()
+                detector = det
+                // La capture a pu etre redimensionnee pendant le chargement du modele.
+                val currentReader = imageReader
+                if (currentReader != null) {
+                    currentReader.setOnImageAvailableListener({ r -> onImageAvailable(r, det) }, wh)
+                }
+                mainHandler.post {
+                    if (!stopping) {
+                        AnalysisState.update(
+                            DetectionStats(
+                                running = true,
+                                overlayActive = overlay?.isShowing() == true,
+                                accelerator = det.acceleratorName
+                            )
+                        )
+                    }
+                }
             } catch (t: Throwable) {
-                Log.e(TAG, "Chargement du modele impossible", t)
+                Log.e(TAG, "Initialisation du moteur impossible", t)
                 mainHandler.post { stopSelf() }
             }
         }
@@ -116,129 +229,284 @@ class ScreenCaptureService : Service() {
         return START_STICKY
     }
 
-    private fun onImageAvailable(reader: ImageReader, det: Detector) {
-        val now = System.currentTimeMillis()
-        if (now - lastFrameTime < FRAME_INTERVAL_MS) {
-            reader.acquireLatestImage()?.close()
-            return
-        }
-        lastFrameTime = now
-
-        val img = reader.acquireLatestImage() ?: return
+    /** Dimensions reelles de l'ecran dans l'orientation courante. */
+    private fun currentScreenMetrics(): Triple<Int, Int, Int> {
+        val dm = DisplayMetrics()
+        var ok = false
         try {
-            val heads = detectHeads(img, det)
-            OverlayService.current?.updateHeads(heads, screenW, screenH)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Erreur traitement frame", t)
-        } finally {
-            img.close()
+            val displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+            if (display != null) {
+                @Suppress("DEPRECATION")
+                display.getRealMetrics(dm)
+                ok = dm.widthPixels > 0 && dm.heightPixels > 0
+            }
+        } catch (_: Throwable) {
         }
+        if (!ok) dm.setTo(resources.displayMetrics)
+        val dpi = if (dm.densityDpi > 0) dm.densityDpi else resources.displayMetrics.densityDpi
+        return Triple(dm.widthPixels, dm.heightPixels, dpi)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Laisse le systeme appliquer la nouvelle rotation avant de redimensionner.
+        mainHandler.postDelayed({ resizeDisplayIfNeeded() }, 60L)
     }
 
     /**
-     * Construit directement l'entree 320x320 (letterbox gris 114, NCHW, 0..1)
-     * a partir du buffer RGBA de l'ImageReader, puis lance la detection et
-     * remappe les boites vers les coordonnees ecran.
+     * Recreer l'ImageReader et redimensionne le VirtualDisplay quand l'ecran
+     * bascule portrait <-> paysage (par exemple passage du tableau de bord au jeu).
      */
-    private fun detectHeads(img: Image, det: Detector): List<HeadBox> {
-        val w = img.width
-        val h = img.height
-        val plane = img.planes[0]
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
+    private fun resizeDisplayIfNeeded() {
+        if (stopping || projection == null) return
+        val vd = virtualDisplay ?: return
+        val (w, h, dpi) = currentScreenMetrics()
+        if (w == screenW && h == screenH) return
 
-        val size = Detector.INPUT_SIZE
-        val scale = min(size.toFloat() / w, size.toFloat() / h)
-        val newW = (w * scale).roundToInt().coerceIn(1, size)
-        val newH = (h * scale).roundToInt().coerceIn(1, size)
-        val padX = (size - newW) / 2
-        val padY = (size - newH) / 2
+        val oldReader = imageReader
+        try { oldReader?.setOnImageAvailableListener(null, null) } catch (_: Throwable) {}
 
-        val planeSize = size * size
-        val input = ByteBuffer.allocateDirect(planeSize * 3 * 4)
-            .order(ByteOrder.nativeOrder())
+        val newReader = try {
+            ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        } catch (t: Throwable) {
+            Log.e(TAG, "ImageReader impossible apres rotation", t)
+            reattachReader(oldReader)
+            return
+        }
+        try {
+            vd.resize(w, h, dpi)
+            vd.surface = newReader.surface
+        } catch (t: Throwable) {
+            Log.e(TAG, "Redimensionnement du VirtualDisplay impossible", t)
+            try { newReader.close() } catch (_: Throwable) {}
+            reattachReader(oldReader)
+            return
+        }
 
-        // Fond gris du letterbox (114/255) pour les 3 plans.
-        val pad = 114f / 255f
-        for (i in 0 until planeSize * 3) input.putFloat(pad)
-        input.rewind()
+        imageReader = newReader
+        screenW = w
+        screenH = h
+        screenDpi = dpi
+        val det = detector
+        val wh = workerHandler
+        if (det != null && wh != null && !stopping) {
+            newReader.setOnImageAvailableListener({ r -> onImageAvailable(r, det) }, wh)
+        }
+        // Fermeture de l'ancien lecteur sur le thread worker, apres l'image en cours.
+        if (wh != null) {
+            wh.post { try { oldReader?.close() } catch (_: Throwable) {} }
+        } else {
+            try { oldReader?.close() } catch (_: Throwable) {}
+        }
+        Log.d(TAG, "Capture redimensionnee ${w}x${h}")
+    }
 
-        for (oy in 0 until newH) {
-            val sy = ((oy + 0.5f) / scale).toInt().coerceIn(0, h - 1)
-            val rowBase = sy * rowStride
-            val outRow = (oy + padY) * size + padX
-            for (ox in 0 until newW) {
-                val sx = ((ox + 0.5f) / scale).toInt().coerceIn(0, w - 1)
-                val pos = rowBase + sx * pixelStride
-                val r = (buffer.get(pos).toInt() and 0xFF) / 255f
-                val g = (buffer.get(pos + 1).toInt() and 0xFF) / 255f
-                val b = (buffer.get(pos + 2).toInt() and 0xFF) / 255f
-                val idx = outRow + ox
-                input.putFloat(idx, r)
-                input.putFloat(planeSize + idx, g)
-                input.putFloat(2 * planeSize + idx, b)
+    private fun reattachReader(reader: ImageReader?) {
+        val det = detector ?: return
+        val wh = workerHandler ?: return
+        if (reader == null || stopping) return
+        try {
+            reader.setOnImageAvailableListener({ r -> onImageAvailable(r, det) }, wh)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** A appeler sur le thread principal. */
+    private fun applyOverlayPreference() {
+        val ov = overlay ?: return
+        if (overlayEnabled && !stopping) {
+            if (!ov.show()) Log.w(TAG, "Overlay non affiche (permission manquante ?)")
+        } else {
+            ov.hide()
+        }
+        val s = AnalysisState.stats
+        if (s.running && s.overlayActive != ov.isShowing()) {
+            AnalysisState.update(s.copy(overlayActive = ov.isShowing()))
+        }
+    }
+
+    /** Callback ImageReader : s'execute sur le thread worker, une image a la fois. */
+    private fun onImageAvailable(reader: ImageReader, det: Detector) {
+        if (stopping) {
+            reader.acquireLatestImage()?.close()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val interval = if (batterySaver) FRAME_INTERVAL_BATTERY_MS else FRAME_INTERVAL_NORMAL_MS
+        if (now - lastFrameAt < interval) {
+            reader.acquireLatestImage()?.close()
+            return
+        }
+        lastFrameAt = now
+
+        val img = reader.acquireLatestImage() ?: return
+        val t0 = System.nanoTime()
+        val result = try {
+            det.detect(img, threshold)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Erreur d'inference", t)
+            img.close()
+            return
+        }
+        img.close()
+        val t1 = System.nanoTime()
+        val inferenceMs = (t1 - t0) / 1_000_000f
+
+        // FPS d'analyse : moyenne glissante de l'intervalle entre deux analyses.
+        if (lastProcessedAt > 0L) {
+            val dt = (t1 - lastProcessedAt) / 1_000_000_000f
+            if (dt > 0f) {
+                val inst = 1f / dt
+                fpsEma = if (fpsEma <= 0f) inst else fpsEma * 0.85f + inst * 0.15f
             }
         }
-        input.rewind()
+        lastProcessedAt = t1
+        frameCount++
 
-        val detections = det.detect(input)
-        if (detections.isEmpty()) return emptyList()
-
-        val result = ArrayList<HeadBox>(detections.size)
-        for (d in detections) {
-            val lx = d.cx * size
-            val ly = d.cy * size
-            val lw = d.w * size
-            val lh = d.h * size
-            val cx = (lx - padX) / scale
-            val cy = (ly - padY) / scale
-            val bw = lw / scale
-            val bh = lh / scale
-            if (cx < 0f || cy < 0f || cx > w || cy > h) continue
-            result.add(HeadBox(cx - bw / 2f, cy - bh / 2f, bw, bh, d.conf))
+        // Remappage des boites letterbox 320x320 -> coordonnees ecran.
+        val sw = screenW
+        val sh = screenH
+        var heads = 0
+        var persons = 0
+        var maxConf = 0f
+        val overlayBoxes = ArrayList<OverlayView.Box>(result.detections.size)
+        for (d in result.detections) {
+            val lx = d.cx * Detector.INPUT_SIZE
+            val ly = d.cy * Detector.INPUT_SIZE
+            val lw = d.w * Detector.INPUT_SIZE
+            val lh = d.h * Detector.INPUT_SIZE
+            val cx = (lx - result.padX) / result.scale
+            val cy = (ly - result.padY) / result.scale
+            val bw = lw / result.scale
+            val bh = lh / result.scale
+            if (cx < 0f || cy < 0f || cx > sw || cy > sh) continue
+            val isHead = d.classId == Detector.CLASS_HEAD
+            if (isHead) heads++ else persons++
+            if (d.conf > maxConf) maxConf = d.conf
+            overlayBoxes.add(
+                OverlayView.Box(
+                    left = cx - bw / 2f,
+                    top = cy - bh / 2f,
+                    right = cx + bw / 2f,
+                    bottom = cy + bh / 2f,
+                    confidence = d.conf,
+                    isHead = isHead
+                )
+            )
         }
-        return result
+
+        val stats = DetectionStats(
+            running = true,
+            heads = heads,
+            persons = persons,
+            maxConfidence = maxConf,
+            fps = fpsEma,
+            inferenceMs = inferenceMs,
+            frames = frameCount,
+            overlayActive = overlay?.isShowing() == true,
+            accelerator = det.acceleratorName
+        )
+        overlay?.update(overlayBoxes, stats)
+
+        val wall = SystemClock.elapsedRealtime()
+        if (lastStatsPublishAt == 0L || wall - lastStatsPublishAt >= STATS_PUBLISH_INTERVAL_MS) {
+            lastStatsPublishAt = wall
+            AnalysisState.update(stats)
+        }
+        if (lastHistoryAt == 0L || wall - lastHistoryAt >= HISTORY_INTERVAL_MS) {
+            lastHistoryAt = wall
+            val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            AnalysisState.addHistory(
+                HistoryEntry(time, heads, persons, maxConf, fpsEma, inferenceMs)
+            )
+        }
     }
 
     private fun releaseDisplay() {
-        try { vDisplay?.release() } catch (_: Throwable) {}
-        vDisplay = null
+        try { imageReader?.setOnImageAvailableListener(null, null) } catch (_: Throwable) {}
+        try { virtualDisplay?.release() } catch (_: Throwable) {}
+        virtualDisplay = null
         try { imageReader?.close() } catch (_: Throwable) {}
         imageReader = null
     }
 
-    private fun stopProjection() {
+    private fun releaseCapture() {
         releaseDisplay()
         val p = projection
+        val cb = projectionCallback
         projection = null
+        projectionCallback = null
+        try { if (cb != null) p?.unregisterCallback(cb) } catch (_: Throwable) {}
         try { p?.stop() } catch (_: Throwable) {}
     }
 
     override fun onDestroy() {
-        stopProjection()
-        workerThread?.quitSafely()
-        workerThread = null
+        stopping = true
+        mainHandler.removeCallbacksAndMessages(null)
+        try { prefs.unregisterOnSharedPreferenceChangeListener(prefsListener) } catch (_: Throwable) {}
+        overlay?.hide()
+
+        val w = workerHandler
+        val wt = workerThread
         workerHandler = null
+        workerThread = null
+        val cleanup = Runnable {
+            releaseCapture()
+            detector?.close()
+            detector = null
+            wt?.quitSafely()
+        }
+        if (w != null) {
+            if (!w.post(cleanup)) cleanup.run()
+        } else {
+            cleanup.run()
+        }
+
+        AnalysisState.update(DetectionStats(running = false))
         super.onDestroy()
     }
 
     private fun buildNotification(): Notification {
-        val chId = "vision_helper_ch"
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(
-                NotificationChannel(chId, "VisionHelper", NotificationManager.IMPORTANCE_LOW)
-            )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notif_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.notif_channel_desc)
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
         }
-        val builder = if (Build.VERSION.SDK_INT >= 26)
-            Notification.Builder(this, chId)
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopCapture = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, ScreenCaptureService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            Notification.Builder(this, CHANNEL_ID)
         else
             @Suppress("DEPRECATION") Notification.Builder(this)
-
-        return builder.setContentTitle("VisionHelper")
-            .setContentText("Capture active")
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+        return builder
+            .setContentTitle(getString(R.string.notif_title))
+            .setContentText(getString(R.string.notif_text))
+            .setSmallIcon(R.drawable.ic_stat_vision)
+            .setContentIntent(openApp)
+            .addAction(0, getString(R.string.notif_action_stop), stopCapture)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
             .build()
     }
 }
