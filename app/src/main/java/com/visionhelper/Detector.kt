@@ -18,7 +18,7 @@ class Detector(ctx: Context) {
     private val numAnchors = 2100
     private val numChannels = 13
     private val headClassIndex = 4
-    private val confidenceThreshold = 0.45f
+    private val confidenceThreshold = 0.01f
     // true si sortie est [1, anchors, channels], false si [1, channels, anchors]
     private val outputIsAnchorsFirst: Boolean
 
@@ -99,19 +99,19 @@ class Detector(ctx: Context) {
             results.add(HeadBox(cx - w / 2, cy - h / 2, w, h, conf))
         }
 
+        // Toujours afficher le diagnostic
+        val first = output[0]
+        val v0 = first[0][0]
+        val v1 = first[1][0]
+        val v2 = first[2][0]
+        val v3 = first[3][0]
+        val v4 = first[4][0]
+        val maxConf = (0 until numAnchors).map { first[4][it] }.maxOrNull() ?: 0f
+
         if (aboveThreshold > 0) {
             ctx.mainToast(">${confidenceThreshold} conf: $aboveThreshold ancres, ${results.size} après NMS")
-        } else {
-            // Diagnostic : afficher les valeurs de la première ancre
-            val first = output[0]
-            val v0 = first[0][0]
-            val v1 = first[1][0]
-            val v2 = first[2][0]
-            val v3 = first[3][0]
-            val v4 = first[4][0]
-            val maxConf = (0 until numAnchors).map { first[4][it] }.maxOrNull() ?: 0f
-            ctx.mainToast("Diag ancre0: [${"%.3f".format(v0)},${"%.3f".format(v1)},${"%.3f".format(v2)},${"%.3f".format(v3)},${"%.3f".format(v4)}] maxConf=${"%.3f".format(maxConf)}")
         }
+        ctx.mainToast("Diag ancre0: [${"%.3f".format(v0)},${"%.3f".format(v1)},${"%.3f".format(v2)},${"%.3f".format(v3)},${"%.3f".format(v4)}] maxConf=${"%.3f".format(maxConf)}")
         return nms(results, 0.45f)
     }
 
