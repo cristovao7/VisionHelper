@@ -37,14 +37,21 @@ class ScreenCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(1, buildNotification())
 
-        val resultCode = intent?.getIntExtra("resultCode", 0) ?: 0
+        val resultCode = intent?.getIntExtra("resultCode", -1) ?: -1
         val data: Intent? = intent?.getParcelableExtra("data")
-        if (data == null) { stopSelf(); return START_NOT_STICKY }
 
-        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projection = mpm.getMediaProjection(resultCode, data)
-        if (projection == null) {
-            Toast.makeText(this, "MediaProjection refusée", Toast.LENGTH_LONG).show()
+        handler.post { Toast.makeText(this, "resultCode=$resultCode dataNull=${data == null}", Toast.LENGTH_LONG).show() }
+
+        if (resultCode != -1 && data != null) {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projection = mpm.getMediaProjection(resultCode, data)
+            if (projection == null) {
+                handler.post { Toast.makeText(this, "Projection nulle après getMediaProjection", Toast.LENGTH_LONG).show() }
+                stopSelf(); return START_NOT_STICKY
+            }
+            handler.post { Toast.makeText(this, "Projection créée OK", Toast.LENGTH_LONG).show() }
+        } else {
+            handler.post { Toast.makeText(this, "MediaProjection refusée ou données manquantes", Toast.LENGTH_LONG).show() }
             stopSelf(); return START_NOT_STICKY
         }
 
@@ -59,7 +66,7 @@ class ScreenCaptureService : Service() {
             override fun onStop() {
                 vDisplay?.release()
                 imageReader?.close()
-                handler.post { Toast.makeText(this@ScreenCaptureService, "Projection arrêtée", Toast.LENGTH_LONG).show() }
+                handler.post { Toast.makeText(this@ScreenCaptureService, "Projection arrêtée (callback onStop)", Toast.LENGTH_LONG).show() }
             }
         }, handler)
 
@@ -70,9 +77,10 @@ class ScreenCaptureService : Service() {
             imageReader?.surface, null, handler
         )
         if (vDisplay == null) {
-            Toast.makeText(this, "VirtualDisplay création échouée", Toast.LENGTH_LONG).show()
+            handler.post { Toast.makeText(this, "VirtualDisplay création ÉCHEC", Toast.LENGTH_LONG).show() }
             stopSelf(); return START_STICKY
         }
+        handler.post { Toast.makeText(this, "VirtualDisplay créé OK ($w x $h)", Toast.LENGTH_LONG).show() }
 
         detector = Detector(this)
 
