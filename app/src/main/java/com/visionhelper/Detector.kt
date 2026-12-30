@@ -62,43 +62,9 @@ class Detector(ctx: Context) {
         }
         interpreter.run(input, output)
 
-        val results = mutableListOf<HeadBox>()
-        val ow = bmp.width.toFloat()
-        val oh = bmp.height.toFloat()
-        var aboveThreshold = 0
-
-        for (i in 0 until numAnchors) {
-            val conf: Float
-            val cx: Float
-            val cy: Float
-            val w: Float
-            val h: Float
-            if (outputIsAnchorsFirst) {
-                conf = output[0][i][headClassIndex]
-                cx = output[0][i][0] * ow
-                cy = output[0][i][1] * oh
-                w = output[0][i][2] * ow
-                h = output[0][i][3] * oh
-            } else {
-                conf = output[0][headClassIndex][i]
-                cx = output[0][0][i] * ow
-                cy = output[0][1][i] * oh
-                w = output[0][2][i] * ow
-                h = output[0][3][i] * oh
-            }
-            if (conf < confidenceThreshold) continue
-            aboveThreshold++
-
-            results.add(HeadBox(cx - w / 2, cy - h / 2, w, h, conf))
-        }
-
-        if (aboveThreshold > 0) {
-            ctx.mainToast(">${confidenceThreshold} conf: $aboveThreshold ancres, ${results.size} après NMS")
-        } else {
-            ctx.mainToast("Aucune détection (seuil=0.05)")
-        }
-        return nms(results, 0.45f)
-    }
+        // DIAGNOSTIC : crash intentionnel pour révéler la forme réelle du tenseur
+        val shape = interpreter.getOutputTensor(0).shape()
+        throw RuntimeException("OUT_SHAPE=" + shape.joinToString(","))
 
     private fun nms(boxes: List<HeadBox>, iouThresh: Float): List<HeadBox> {
         val sorted = boxes.sortedByDescending { it.conf }
