@@ -1,5 +1,6 @@
 package com.visionhelper
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -42,7 +43,7 @@ class ScreenCaptureService : Service() {
 
         handler.post { Toast.makeText(this, "resultCode=$resultCode dataNull=${data == null}", Toast.LENGTH_LONG).show() }
 
-        if (resultCode != -1 && data != null) {
+        if (resultCode == Activity.RESULT_OK && data != null) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = mpm.getMediaProjection(resultCode, data)
             if (projection == null) {
