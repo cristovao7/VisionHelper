@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
 import android.view.WindowManager
+import android.widget.Toast
 
 data class HeadBox(val x: Float, val y: Float, val w: Float, val h: Float, val conf: Float)
 
@@ -45,7 +46,12 @@ class OverlayService : Service() {
         }
 
         view = OverlayView(this)
-        wm.addView(view, lp)
+        try {
+            wm.addView(view, lp)
+            Toast.makeText(this, "Overlay ajouté à l'écran", Toast.LENGTH_LONG).show()
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Erreur overlay: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     fun updateHeads(heads: List<HeadBox>, srcW: Int, srcH: Int) {

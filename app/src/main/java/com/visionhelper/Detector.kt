@@ -2,6 +2,7 @@ package com.visionhelper
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.widget.Toast
 import org.tensorflow.lite.Interpreter
 import java.io.File
 import java.io.FileOutputStream
@@ -19,14 +20,20 @@ class Detector(ctx: Context) {
     private val confidenceThreshold = 0.45f
 
     init {
-        val modelFile = File(ctx.cacheDir, "head_yolov8n.tflite")
-        ctx.assets.open("head_yolov8n.tflite").use { input ->
-            FileOutputStream(modelFile).use { output ->
-                input.copyTo(output)
+        try {
+            val modelFile = File(ctx.cacheDir, "head_yolov8n.tflite")
+            ctx.assets.open("head_yolov8n.tflite").use { input ->
+                FileOutputStream(modelFile).use { output ->
+                    input.copyTo(output)
+                }
             }
+            val opts = Interpreter.Options().apply { setNumThreads(4) }
+            interpreter = Interpreter(modelFile, opts)
+            Toast.makeText(ctx, "Modèle TFLite chargé OK", Toast.LENGTH_LONG).show()
+        } catch (e: Throwable) {
+            Toast.makeText(ctx, "Erreur chargement modèle: ${e.message}", Toast.LENGTH_LONG).show()
+            throw e
         }
-        val opts = Interpreter.Options().apply { setNumThreads(4) }
-        interpreter = Interpreter(modelFile, opts)
     }
 
     fun detect(bmp: Bitmap): List<HeadBox> {

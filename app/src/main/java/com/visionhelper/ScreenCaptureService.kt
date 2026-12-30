@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.widget.Toast
 
 class ScreenCaptureService : Service() {
 
@@ -29,6 +30,7 @@ class ScreenCaptureService : Service() {
     private var detector: Detector? = null
     private var lastFrameTime = 0L
     private val FRAME_INTERVAL_MS = 50L
+    private var frameCount = 0L
 
     override fun onBind(intent: Intent?) = null
 
@@ -41,6 +43,10 @@ class ScreenCaptureService : Service() {
 
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = mpm.getMediaProjection(resultCode, data)
+        if (projection == null) {
+            Toast.makeText(this, "MediaProjection refusée", Toast.LENGTH_LONG).show()
+            stopSelf(); return START_NOT_STICKY
+        }
 
         val dm = resources.displayMetrics
         val w = dm.widthPixels
@@ -53,6 +59,7 @@ class ScreenCaptureService : Service() {
             override fun onStop() {
                 vDisplay?.release()
                 imageReader?.close()
+                handler.post { Toast.makeText(this@ScreenCaptureService, "Projection arrêtée", Toast.LENGTH_LONG).show() }
             }
         }, handler)
 
@@ -62,6 +69,10 @@ class ScreenCaptureService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface, null, handler
         )
+        if (vDisplay == null) {
+            Toast.makeText(this, "VirtualDisplay création échouée", Toast.LENGTH_LONG).show()
+            stopSelf(); return START_STICKY
+        }
 
         detector = Detector(this)
 
@@ -80,8 +91,6 @@ class ScreenCaptureService : Service() {
                 val pixelStride = plane.pixelStride
                 val rowStride = plane.rowStride
 
-                // Reconstitution d'un Bitmap ARGB_8888 depuis le buffer RGBA_8888,
-                // en respectant les strides (rowStride / pixelStride) de l'ImageReader.
                 val bmp = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888)
                 val pixels = IntArray(img.width)
                 for (y in 0 until img.height) {
@@ -98,16 +107,24 @@ class ScreenCaptureService : Service() {
                 }
 
                 val heads = detector?.detect(bmp) ?: emptyList()
+                frameCount++
+                if (heads.isNotEmpty() && frameCount % 50 == 0) {
+                    handler.post {
+                        Toast.makeText(this@ScreenCaptureService, "${heads.size} tête(s) détectée(s)", Toast.LENGTH_SHORT).show()
+                    }
+                }
 
                 OverlayService.current?.let { svc ->
                     svc.updateHeads(heads, img.width, img.height)
                 }
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                handler.post { Toast.makeText(this@ScreenCaptureService, "Erreur frame: ${e.message}", Toast.LENGTH_LONG).show() }
             } finally {
                 img.close()
             }
         }, handler)
 
+        handler.post { Toast.makeText(this, "Capture démarrée (${w}x$h)", Toast.LENGTH_LONG).show() }
         return START_STICKY
     }
 
