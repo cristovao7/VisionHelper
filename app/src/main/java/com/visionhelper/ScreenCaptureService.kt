@@ -397,14 +397,15 @@ class ScreenCaptureService : Service() {
             val isHead = d.classId == Detector.CLASS_HEAD
             if (isHead) heads++ else persons++
             if (d.conf > maxConf) maxConf = d.conf
+            // L'overlay ne dessine que les tetes : cadre rouge + croix cyan.
+            if (!isHead) continue
             overlayBoxes.add(
                 OverlayView.Box(
                     left = cx - bw / 2f,
                     top = cy - bh / 2f,
                     right = cx + bw / 2f,
                     bottom = cy + bh / 2f,
-                    confidence = d.conf,
-                    isHead = isHead
+                    confidence = d.conf
                 )
             )
         }

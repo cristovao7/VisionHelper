@@ -10,7 +10,8 @@ import android.view.View
 import java.util.Locale
 
 /**
- * Vue de surimpression : boites de detection + panneau de statistiques compact.
+ * Vue de surimpression : cadre rouge + croix cyan sur chaque tete detectee,
+ * plus un panneau de statistiques compact.
  * Toutes les coordonnees des boites sont en pixels ecran.
  */
 class OverlayView(ctx: Context) : View(ctx) {
@@ -20,8 +21,7 @@ class OverlayView(ctx: Context) : View(ctx) {
         val top: Float,
         val right: Float,
         val bottom: Float,
-        val confidence: Float,
-        val isHead: Boolean
+        val confidence: Float
     )
 
     private var boxes: List<Box> = emptyList()
@@ -33,6 +33,19 @@ class OverlayView(ctx: Context) : View(ctx) {
     private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2f * density
+        color = HEAD_COLOR
+    }
+    private val crossOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4.5f * density
+        strokeCap = Paint.Cap.ROUND
+        color = Color.parseColor("#CC0B0F14")
+    }
+    private val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * density
+        strokeCap = Paint.Cap.ROUND
+        color = CROSS_COLOR
     }
     private val labelTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 11f * scaledDensity
@@ -86,13 +99,23 @@ class OverlayView(ctx: Context) : View(ctx) {
         val save = canvas.save()
         canvas.translate(-offX, -offY)
         for (b in boxes) {
-            val color = if (b.isHead) HEAD_COLOR else PERSON_COLOR
-            boxPaint.color = color
+            // Cadre rouge autour de la tete.
             boxRect.set(b.left, b.top, b.right, b.bottom)
             canvas.drawRoundRect(boxRect, 4f * density, 4f * density, boxPaint)
 
-            val label = (if (b.isHead) "Tête " else "Joueur ") +
-                (b.confidence * 100f).toInt() + "%"
+            // Croix cyan centree sur la tete (contour sombre pour le contraste).
+            val cx = (b.left + b.right) / 2f
+            val cy = (b.top + b.bottom) / 2f
+            val boxW = (b.right - b.left).coerceAtLeast(1f)
+            val boxH = (b.bottom - b.top).coerceAtLeast(1f)
+            val arm = (minOf(boxW, boxH) * 0.30f).coerceIn(7f * density, 26f * density)
+            canvas.drawLine(cx - arm, cy, cx + arm, cy, crossOutlinePaint)
+            canvas.drawLine(cx, cy - arm, cx, cy + arm, crossOutlinePaint)
+            canvas.drawLine(cx - arm, cy, cx + arm, cy, crossPaint)
+            canvas.drawLine(cx, cy - arm, cx, cy + arm, crossPaint)
+
+            // Etiquette de confiance.
+            val label = "Tête " + (b.confidence * 100f).toInt() + "%"
             val textWidth = labelTextPaint.measureText(label)
             val chipWidth = textWidth + 8f * density
             var lx = b.left
@@ -102,7 +125,7 @@ class OverlayView(ctx: Context) : View(ctx) {
             var ly = b.top - labelHeight - 2f * density
             if (ly < offY) ly = b.top + 2f * density
             if (ly + labelHeight > screenBottom) ly = (b.bottom - labelHeight).coerceAtLeast(offY)
-            labelBgPaint.color = Color.argb(230, Color.red(color), Color.green(color), Color.blue(color))
+            labelBgPaint.color = Color.argb(230, Color.red(HEAD_COLOR), Color.green(HEAD_COLOR), Color.blue(HEAD_COLOR))
             labelRect.set(lx, ly, lx + chipWidth, ly + labelHeight)
             canvas.drawRoundRect(labelRect, 3f * density, 3f * density, labelBgPaint)
             canvas.drawText(label, lx + 4f * density, ly + labelHeight - 4f * density, labelTextPaint)
@@ -143,6 +166,6 @@ class OverlayView(ctx: Context) : View(ctx) {
 
     companion object {
         private val HEAD_COLOR = Color.parseColor("#FF5A5F")
-        private val PERSON_COLOR = Color.parseColor("#22D3A6")
+        private val CROSS_COLOR = Color.parseColor("#00E5FF")
     }
 }

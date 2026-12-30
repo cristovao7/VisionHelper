@@ -1,8 +1,8 @@
 # VisionHelper — analyse visuelle en temps réel (PUBG Mobile)
 
-Application Android native (Kotlin) qui capture l'écran avec **MediaProjection**, analyse les images avec le modèle **YOLO26n** fourni (`fps_player_detector_yolo26n_320.tflite`) et affiche en surimpression les boîtes de détection ainsi que les statistiques (détections, confiance, FPS, temps d'inférence).
+Application Android native (Kotlin) qui capture l'écran avec **MediaProjection**, analyse les images avec le modèle **YOLO26n** fourni (`fps_player_detector_yolo26n_320.tflite`) et dessine en surimpression un **cadre rouge + une croix cyan** sur chaque tête détectée, avec les statistiques (détections, confiance, FPS, temps d'inférence).
 
-> **Outil d'analyse uniquement.** L'application ne modifie pas PUBG Mobile, n'injecte aucun code dans le jeu, n'automatise ni les tirs ni les déplacements, ne fournit aucune visée assistée et ne contourne aucune protection. Elle se contente de lire l'écran via l'API officielle Android et d'afficher des informations.
+> **Voie vision uniquement.** L'application « voit » l'écran via l'API officielle Android (MediaProjection), sans root, sans lecture de la mémoire du jeu et sans modification de PUBG Mobile. Elle n'injecte aucun code, n'automatise ni les tirs ni les déplacements, ne fournit aucune visée assistée et ne contourne aucune protection. Elle se contente d'afficher des informations ; le joueur vise lui-même avec ses doigts.
 
 ---
 
@@ -11,7 +11,7 @@ Application Android native (Kotlin) qui capture l'écran avec **MediaProjection*
 - **Capture d'écran** via `MediaProjection` + `ImageReader`, dans un service de premier plan avec notification persistante et action **Arrêter** (Android 13 / API 33 compatible, minSdk 26).
 - **Adaptation à la rotation** : quand l'écran bascule portrait ↔ paysage (passage du tableau de bord au jeu), le `VirtualDisplay` et l'`ImageReader` sont redimensionnés automatiquement pour garder des coordonnées de boîtes exactes.
 - **Analyse temps réel** sur un thread worker dédié (jamais sur le thread d'interface), une seule image traitée à la fois.
-- **Détection** des classes `head` (tête) et `person` (joueur) du modèle, avec NMS par classe.
+- **Détection** des classes `head` (tête) et `person` (joueur) du modèle, avec NMS par classe ; l'overlay dessine uniquement les têtes (cadre rouge + croix cyan), les joueurs alimentent les statistiques.
 - **Interface moderne** (Material 3, thème sombre) :
   - boutons **DÉMARRER** et **ARRÊTER** ;
   - état de la capture ;
@@ -23,7 +23,7 @@ Application Android native (Kotlin) qui capture l'écran avec **MediaProjection*
   - overlay flottant activable/désactivable ;
   - accélérateur GPU optionnel (expérimental, repli automatique sur CPU) ;
   - historique des statistiques (30 dernières secondes, effaçable).
-- **Overlay flottant** (`SYSTEM_ALERT_WINDOW`) : boîtes rouges pour les têtes, vertes pour les joueurs, avec étiquette de confiance, plus un panneau compact (FPS, têtes, joueurs, confiance, inférence, moteur). L'overlay est non tactile et son opacité est plafonnée à 0,79 pour qu'Android 12+ laisse les appuis traverser vers le jeu.
+- **Overlay flottant** (`SYSTEM_ALERT_WINDOW`) : cadre rouge + croix cyan sur chaque tête détectée, avec étiquette de confiance, plus un panneau compact (FPS, têtes, joueurs, confiance, inférence, moteur). Les joueurs restent comptés dans les statistiques mais ne sont pas encadrés dans l'overlay. L'overlay est non tactile et son opacité est plafonnée à 0,79 pour qu'Android 12+ laisse les appuis traverser vers le jeu.
 - **Libération propre des ressources** : arrêt de la projection, fermeture de l'`ImageReader`, du `VirtualDisplay`, de l'interpréteur TFLite et du thread worker.
 
 ---
@@ -69,7 +69,7 @@ Detector.detect(Image)
         ▼
 Remappage letterbox → coordonnées écran
         │
-        ├─► OverlayView (boîtes + panneau de stats, si overlay activé)
+        ├─► OverlayView (cadre rouge + croix cyan sur les têtes + panneau de stats, si overlay activé)
         └─► AnalysisState (dashboard de l'application + historique)
 
 Rotation de l'écran (onConfigurationChanged)
@@ -93,7 +93,7 @@ VisionHelper/
 │       │   ├── MainActivity.kt          # interface, réglages, démarrage/arrêt
 │       │   ├── ScreenCaptureService.kt  # capture, inférence, overlay, stats
 │       │   ├── Detector.kt              # prétraitement + TFLite + NMS
-│       │   ├── OverlayView.kt           # dessin boîtes + panneau flottant
+│       │   ├── OverlayView.kt           # dessin cadres + croix cyan + panneau flottant
 │       │   ├── OverlayController.kt     # fenêtre SYSTEM_ALERT_WINDOW
 │       │   ├── AnalysisState.kt         # état partagé + historique
 │       │   └── Prefs.kt                 # préférences (seuil, batterie, overlay, GPU)
@@ -160,7 +160,7 @@ Tout `push` sur `main` relance automatiquement le build. L'APK est signé avec l
 3. Laisse **Overlay flottant** activé : au premier démarrage, l'application demande l'autorisation « Afficher par-dessus les autres applications » ; accepte-la puis reviens dans VisionHelper (si la capture tourne déjà, l'overlay s'affiche automatiquement au retour).
 4. Appuie sur **DÉMARRER**.
 5. Dans la boîte de dialogue Android « Démarrer l'enregistrement ou la diffusion ? », choisis **Écran entier** puis **Démarrer maintenant**.
-6. Lance PUBG Mobile : l'écran passe en paysage, la capture se redimensionne automatiquement et l'overlay affiche le panneau de statistiques ainsi que les boîtes de détection en temps réel.
+6. Lance PUBG Mobile : l'écran passe en paysage, la capture se redimensionne automatiquement et l'overlay affiche le panneau de statistiques ainsi qu'un cadre rouge + une croix cyan sur les têtes détectées en temps réel.
 7. Pour arrêter : reviens dans VisionHelper et appuie sur **ARRÊTER**, ou utilise l'action **Arrêter** de la notification, ou arrête la diffusion depuis la barre d'état.
 
 ### Réglages
@@ -169,7 +169,7 @@ Tout `push` sur `main` relance automatiquement le build. L'APK est signé avec l
 | --- | --- |
 | **Seuil de confiance** | Filtre les détections (0,05 à 0,95). Appliqué immédiatement, même en cours de capture. Plus haut = moins de faux positifs. |
 | **Mode économie de batterie** | Limite l'analyse à ~6 images/s (au lieu de 20 max), réduit la chauffe. Appliqué immédiatement. |
-| **Overlay flottant** | Affiche ou masque les boîtes et le panneau en surimpression. Appliqué immédiatement. |
+| **Overlay flottant** | Affiche ou masque les cadres/croix et le panneau en surimpression. Appliqué immédiatement. |
 | **Accélérateur GPU** | Utilise le délégué GPU TFLite (expérimental). Une inference de test est faite au chargement et le moteur repasse automatiquement sur CPU (4 threads) si le GPU refuse le modèle ou échoue en cours de capture. Pris en compte au prochain démarrage de la capture. |
 
 ---
@@ -177,7 +177,7 @@ Tout `push` sur `main` relance automatiquement le build. L'APK est signé avec l
 ## 7. Dépannage
 
 - **L'overlay n'apparaît pas** : vérifie l'autorisation « Afficher par-dessus les autres applications » (Réglages Android → Applications → VisionHelper → Afficher par-dessus les autres applications), puis reviens dans l'application ou désactive/réactive le switch Overlay. Certains jeux demandent à Android de masquer les overlays des autres applications (`hideOverlayWindows`) : dans ce cas l'overlay ne peut pas s'afficher pendant le jeu, mais la capture et les statistiques restent disponibles dans VisionHelper.
-- **Les boîtes ne sont pas alignées après être passé en paysage** : la capture se redimensionne automatiquement à la rotation ; si le jeu impose une résolution différente, reviens dans VisionHelper puis relance **DÉMARRER** pour recréer la session.
+- **Les cadres ne sont pas alignés après être passé en paysage** : la capture se redimensionne automatiquement à la rotation ; si le jeu impose une résolution différente, reviens dans VisionHelper puis relance **DÉMARRER** pour recréer la session.
 - **La capture s'arrête seule** : Android arrête la projection si tu révoques la diffusion d'écran depuis la barre d'état ; relance DÉMARRER.
 - **GPU ne démarre pas** : le mode GPU est expérimental ; l'application revient automatiquement sur CPU. Le moteur utilisé est affiché dans le panneau de statistiques (`Moteur : CPU (4 threads)`, `CPU (4 threads, repli GPU)` ou `GPU (delegue TFLite)`).
 - **Performances** : le temps d'inférence dépend du téléphone ; en mode normal l'analyse est plafonnée à 20 images/s. Le mode économie de batterie réduit la cadence.
