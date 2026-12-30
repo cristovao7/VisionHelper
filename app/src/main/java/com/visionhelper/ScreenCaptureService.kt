@@ -88,10 +88,10 @@ class ScreenCaptureService : Service() {
                     for (x in 0 until img.width) {
                         val pos = y * rowStride + x * pixelStride
                         buffer.position(pos)
-                        val r = buffer.get() and 0xFF
-                        val g = buffer.get() and 0xFF
-                        val b = buffer.get() and 0xFF
-                        val a = buffer.get() and 0xFF
+                        val r = buffer.get().toInt() and 0xFF
+                        val g = buffer.get().toInt() and 0xFF
+                        val b = buffer.get().toInt() and 0xFF
+                        val a = buffer.get().toInt() and 0xFF
                         pixels[x] = (a shl 24) or (r shl 16) or (g shl 8) or b
                     }
                     bmp.setPixels(pixels, 0, img.width, 0, y, img.width, 1)
